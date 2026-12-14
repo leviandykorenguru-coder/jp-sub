@@ -1,0 +1,74 @@
+name: Perbarui profil lima negara
+
+on:
+  schedule:
+    - cron: "37 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-five-countries
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_SHA: fc93fadec6ee24464387f1cca006524a728d5943
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Ambil repositori
+        uses: actions/checkout@v4
+
+      - name: Ambil pembuat profil versi terkunci
+        run: |
+          git clone https://github.com/erick-hj010/vpngate-auto-sub.git "$RUNNER_TEMP/src"
+          git -C "$RUNNER_TEMP/src" checkout --detach "$UPSTREAM_SHA"
+
+      - name: Pasang pembaca YAML
+        run: python3 -m pip install --quiet PyYAML
+
+      - name: Ambil node lima negara
+        run: |
+          mkdir -p "$RUNNER_TEMP/countries" sub
+          for code in JP KR SG US CA; do
+            echo "Mengambil node $code"
+            python3 "$RUNNER_TEMP/src/scripts/build_clash.py" \
+              --country "$code" --top-n 8 --out "$RUNNER_TEMP/countries/$code.yaml" \
+              || echo "Peringatan: node $code belum tersedia pada putaran ini"
+          done
+
+      - name: Gabungkan profil
+        run: |
+          python3 scripts/merge_profiles.py \
+            --input-dir "$RUNNER_TEMP/countries" \
+            --out sub/vpngate-5-negara.yaml
+
+      - name: Validasi profil
+        run: |
+          python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+
+          path = Path("sub/vpngate-5-negara.yaml")
+          data = yaml.safe_load(path.read_text(encoding="utf-8"))
+          assert data.get("proxies"), "Daftar node kosong"
+          assert data.get("proxy-groups"), "Grup proxy kosong"
+          assert data.get("rules"), "Aturan trafik kosong"
+          print(f"Profil valid: {len(data['proxies'])} node")
+          PY
+
+      - name: Simpan perubahan
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sub/vpngate-5-negara.yaml
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan"
+            exit 0
+          fi
+          git commit -m "perbarui profil lima negara $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push
